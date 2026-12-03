@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Norm Membership Register</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+:root{--bg:#faf7f5;--card:#fff;--text:#2b2220;--muted:#7a6a65;--line:#eadfda;--accent:#e8734a;--accent-t:#fff;--dup:#fff1d6;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#1b1614;--card:#262020;--text:#f1e9e6;--muted:#a8978f;--line:#3a302d;--dup:#4a3a1a}}
+*{box-sizing:border-box}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",sans-serif;padding:16px}
+.wrap{max-width:1100px;margin:0 auto}
+h1{margin:0 0 4px;font-size:1.6rem}
+p.sub{margin:0 0 16px;color:var(--muted)}
+.drop{border:2px dashed var(--accent);border-radius:14px;padding:28px;text-align:center;background:var(--card);cursor:pointer}
+.drop.over{background:var(--dup)}
+.bar{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0;align-items:center}
+button,select,input[type=search]{font:inherit;padding:9px 14px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--text)}
+button.p{background:var(--accent);color:var(--accent-t);border-color:var(--accent);cursor:pointer}
+button{cursor:pointer}
+input[type=search]{flex:1;min-width:160px}
+.stats{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
+.chip{background:var(--card);border:1px solid var(--line);border-radius:999px;padding:4px 12px;font-size:.85rem;color:var(--muted)}
+.tw{overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:12px;max-height:60vh;overflow-y:auto}
+table{border-collapse:collapse;width:100%;font-size:.9rem}
+th{position:sticky;top:0;background:var(--accent);color:var(--accent-t);text-align:left;padding:8px 10px;white-space:nowrap}
+td{padding:7px 10px;border-top:1px solid var(--line);white-space:nowrap}
+tr.dup td{background:var(--dup)}
+.files{font-size:.85rem;color:var(--muted);margin-top:6px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>Norm Membership Register</h1>
+<p class="sub">Upload many Excel files, merge them, clean duplicates, export one file.</p>
+<div class="drop" id="drop">Drop Excel / CSV files here or tap to choose<input id="file" type="file" accept=".xlsx,.xls,.csv" multiple hidden></div>
+<label class="files"><input type="checkbox" id="keep"> Keep old data and add new files to it</label>
+<div class="files" id="files"></div>
+<div class="bar">
+<input type="search" id="q" placeholder="Search name, phone, receipt...">
+<select id="fs"><option value="">All stores</option></select>
+<select id="ft"><option value="">All status</option></select>
+</div>
+<div class="stats" id="stats"></div>
+<div class="bar">
+<label class="chip">MEMDATE <input type="date" id="md"></label><label class="chip">EXPDATE <input type="date" id="xd" value="2050-12-01"></label>
+<button class="p" id="ex">Export for system (template)</button>
+<button id="rg">Export register</button>
+<button id="csv">Export CSV</button>
+<button id="rd">Remove duplicate phones</button>
+<button id="clr">Clear all</button>
+</div>
+<div class="tw"><table><thead><tr id="th"></tr></thead><tbody id="tb"></tbody></table></div>
+</div>
+<script>
+const COLS=['STORE','DATE','RECEIPT NO','PHONE','CUSTOMER NAME','STATUS','ADDRESS'];
+let rows=[],names=[];
+const $=id=>document.getElementById(id);
+const norm=s=>String(s).toUpperCase().replace(/[^A-Z]/g,'');
+const key={STORE:'STORE',DATE:'DATE',RECEIPTNO:'RECEIPT NO',PHONE:'PHONE',CUSTOMERNAME:'CUSTOMER NAME',STATUS:'STATUS',ADDRESS:'ADDRESS'};
+function digits(p){return String(p).replace(/\D/g,'')}
+function fixPhone(p){p=String(p).trim();if(/^\d{8,9}$/.test(p)&&p[0]!=='0')p='0'+p;return p}
+function parse(buf,fname){
+  const wb=XLSX.read(buf,{type:'array'});let n=0;
+  const act=(wb.Workbook&&wb.Workbook.Views&&wb.Workbook.Views[0]&&wb.Workbook.Views[0].activeTab)||0;
+  const first=wb.SheetNames[act]||wb.SheetNames[0];
+  [first].forEach(sn=>{
+    const a=XLSX.utils.sheet_to_json(wb.Sheets[sn],{header:1,raw:false,defval:''});
+    const hi=a.findIndex(r=>{const j=r.map(norm).join('|');return j.includes('PHONE')&&j.includes('CUSTOMERNAME')});
+    if(hi<0)return;
+    const map={};a[hi].forEach((h,i)=>{const k=key[norm(h)];if(k)map[k]=i});
+    for(let i=hi+1;i<a.length;i++){
+      const o={};COLS.forEach(c=>o[c]=map[c]!=null?String(a[i][map[c]]).trim():'');
+      if(!o.PHONE&&!o['CUSTOMER NAME'])continue;
+      o.PHONE=fixPhone(o.PHONE);o._src=fname;rows.push(o);n++;
+    }
+  });
+  if(!n)throw new Error('empty');
+  names.push(fname+' ['+first+'] ('+n+' rows)');
+}
+async function load(list){
+  if(!$('keep').checked){rows=[];names=[];}
+  const bad=[];
+  for(const f of list){try{parse(await f.arrayBuffer(),f.name)}catch(e){bad.push(f.name)}}
+  if(bad.length)setTimeout(()=>alert('Wrong file (cannot read register data):\n- '+bad.join('\n- ')+'\n\nThe file needs a header row with PHONE and CUSTOMER NAME.'),50);
+  render();
+}
+function opts(id,col,label){
+  const s=$(id),v=s.value,u=[...new Set(rows.map(r=>r[col]).filter(Boolean))].sort();
+  s.innerHTML='<option value="">'+label+'</option>'+u.map(x=>'<option>'+esc(x)+'</option>').join('');
+  s.value=u.includes(v)?v:'';
+}
+function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+function counts(){const m={};rows.forEach(r=>{const d=digits(r.PHONE);if(d)m[d]=(m[d]||0)+1});return m}
+function view(){
+  const q=$('q').value.toLowerCase(),s=$('fs').value,t=$('ft').value;
+  return rows.filter(r=>(!s||r.STORE===s)&&(!t||r.STATUS===t)&&(!q||COLS.some(c=>r[c].toLowerCase().includes(q))));
+}
+function render(){
+  opts('fs','STORE','All stores');opts('ft','STATUS','All status');
+  $('th').innerHTML='<th>No</th>'+COLS.map(c=>'<th>'+c+'</th>').join('');
+  const cn=counts(),v=view(),dups=Object.values(cn).filter(x=>x>1).length;
+  $('tb').innerHTML=v.slice(0,500).map((r,i)=>'<tr'+(cn[digits(r.PHONE)]>1?' class="dup"':'')+'><td>'+(i+1)+'</td>'+COLS.map(c=>'<td>'+esc(r[c])+'</td>').join('')+'</tr>').join('');
+  $('stats').innerHTML='<span class="chip">Total: '+rows.length+'</span><span class="chip">Showing: '+v.length+(v.length>500?' (first 500)':'')+'</span><span class="chip">Duplicate phones: '+dups+'</span>';
+  $('files').textContent=names.join(' · ');
+}
+function out(){return view().map((r,i)=>[i+1,...COLS.map(c=>r[c])])}
+$('md').value=new Date(Date.now()-new Date().getTimezoneOffset()*6e4).toISOString().slice(0,10);
+const us=v=>{const[y,m,d]=v.split('-');return m+'/'+d+'/'+y};
+const MON=['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'];
+$('ex').onclick=()=>{
+  if(!rows.length)return alert('Upload a file first');
+  if(!$('md').value||!$('xd').value)return alert('Set MEMDATE and EXPDATE');
+  const H=['CODE','NAME','ADDRESS','TELNO','MOBILE','VAT_EXEMPT','MEMDATE','EXPDATE','CATEGORY','BIRTH_DATE','GENDER','NATIONALITY','FACEBOOK'];
+  const data=[];
+  view().forEach(r=>{
+    const p=digits(r.PHONE);if(!p)return;
+    const st=r.STATUS.trim().toUpperCase(),a=r.ADDRESS.trim();
+    const ad=(!a||/^(PP|PNP)$/i.test(a))?'PHNOM PENH':a.toUpperCase();
+    data.push([p,(r['CUSTOMER NAME'].replace(/\s+/g,' ').trim()+' '+st).trim(),ad,'',p,'0',us($('md').value),us($('xd').value),st,'0','','KH','0']);
+  });
+  const ws=XLSX.utils.aoa_to_sheet([H,...data]);
+  ws['!cols']=[14,28,16,10,14,12,13,13,11,12,9,12,10].map(w=>({wch:w}));
+  const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Sheet1');
+  const [y,m,d]=$('md').value.split('-');
+  XLSX.writeFile(wb,'Norm_Members_'+MON[+m-1]+'_'+d+'_'+y+'_VIP.xlsx');
+};
+$('rg').onclick=()=>{
+  if(!rows.length)return alert('Upload a file first');
+  const ws=XLSX.utils.aoa_to_sheet([['Norm Membership Register'],['No',...COLS],...out()]);
+  ws['!merges']=[{s:{r:0,c:0},e:{r:0,c:7}}];
+  ws['!cols']=[6,12,11,12,16,24,10,12].map(w=>({wch:w}));
+  const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Register');
+  XLSX.writeFile(wb,'Norm_Membership_Register.xlsx');
+};
+$('csv').onclick=()=>{
+  if(!rows.length)return alert('Upload a file first');
+  const ws=XLSX.utils.aoa_to_sheet([['No',...COLS],...out()]);
+  const b=new Blob(['\ufeff'+XLSX.utils.sheet_to_csv(ws)],{type:'text/csv'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='Norm_Membership_Register.csv';a.click();
+};
+$('rd').onclick=()=>{const seen=new Set();rows=rows.filter(r=>{const d=digits(r.PHONE);if(!d)return true;if(seen.has(d))return false;seen.add(d);return true});render()};
+$('clr').onclick=()=>{if(confirm('Clear all data?')){rows=[];names=[];render()}};
+['q','fs','ft'].forEach(i=>$(i).addEventListener('input',render));
+const d=$('drop');
+d.onclick=()=>$('file').click();
+$('file').onchange=e=>{load([...e.target.files]);e.target.value=''};
+d.ondragover=e=>{e.preventDefault();d.classList.add('over')};
+d.ondragleave=()=>d.classList.remove('over');
+d.ondrop=e=>{e.preventDefault();d.classList.remove('over');load([...e.dataTransfer.files])};
+render();
+</script>
+</body>
+</html>
